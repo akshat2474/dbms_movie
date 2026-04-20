@@ -26,6 +26,22 @@ def connect():
             database="movie_db"
         )
         cursor = conn.cursor(dictionary=True)
+        try:
+            cursor.execute("""
+                CREATE OR REPLACE VIEW vw_available_shows AS
+                SELECT 
+                    s.show_id, m.movie_id, m.title AS movie_title, m.language,
+                    t.name AS theater_name, t.location, s.show_time, s.price, s.available_seats
+                FROM Shows s
+                JOIN Movies m ON s.movie_id = m.movie_id
+                JOIN Theaters t ON s.theater_id = t.theater_id
+                WHERE s.available_seats > 0
+                ORDER BY s.show_time ASC
+            """)
+            conn.commit()
+        except mysql.connector.Error as err:
+            print(f"Update VW Error: {err}")
+            
         return True
     except mysql.connector.Error as err:
         print(f"Error: {err}")
@@ -93,7 +109,7 @@ def book_ticket():
         print("No shows available.")
         return
     for row in rows:
-        print(f"Show ID: {row['show_id']} | {row['movie_title']} at {row['show_time']} | Rs.{row['price']} | Seats: {row['available_seats']}")
+        print(f"Show ID: {row['show_id']} | {row['movie_title']} at {row['theater_name']} ({row['location']}) | Time: {row['show_time']} | Rs.{row['price']} | Seats: {row['available_seats']}")
     
     if input("\nBook a ticket? (y/n): ").lower() != 'y':
         return
@@ -103,9 +119,9 @@ def book_ticket():
         return
 
     try:
-        cursor.callproc('BookTicket', (user_id, show_id, seats, '@status'))
+        cursor.execute("CALL BookTicket(%s, %s, %s, @status)", (user_id, show_id, seats))
         conn.commit()
-        cursor.execute("SELECT @_BookTicket_3")
+        cursor.execute("SELECT @status")
         status = cursor.fetchone()
         print(f"Booking Result: {list(status.values())[0]}")
     except mysql.connector.Error as e:
@@ -129,7 +145,14 @@ def rate_movie():
         print("Failed (You may have already rated this movie).")
 
 def show_recommendations():
-    query = """
+    # First, check if user has booked anything
+    cursor.execute("SELECT COUNT(*) AS c FROM Bookings WHERE user_id = %s", (user_id,))
+    if cursor.fetchone()['c'] == 0:
+        print("\n--- Recommended For You ---")
+        print("No recommendations yet. Book a show first!")
+        return
+
+    query_genre = """
         SELECT m.movie_id, m.title, m.genre, m.average_rating 
         FROM Movies m 
         WHERE m.movie_id NOT IN (
@@ -140,14 +163,30 @@ def show_recommendations():
         ) 
         ORDER BY m.average_rating DESC LIMIT 5
     """
-    cursor.execute(query, (user_id, user_id))
+    cursor.execute(query_genre, (user_id, user_id))
     results = cursor.fetchall()
-    print("\n--- Recommended For You ---")
+    
+    if results:
+        print("\n--- Because you watched similar genres ---")
+    else:
+        # Fallback to top rated unseen movies
+        query_top = """
+            SELECT m.movie_id, m.title, m.genre, m.average_rating 
+            FROM Movies m 
+            WHERE m.movie_id NOT IN (
+                SELECT bm.movie_id FROM Bookings b JOIN Shows s ON b.show_id = s.show_id JOIN Movies bm ON s.movie_id = bm.movie_id WHERE b.user_id = %s
+            ) 
+            ORDER BY m.average_rating DESC LIMIT 5
+        """
+        cursor.execute(query_top, (user_id,))
+        results = cursor.fetchall()
+        print("\n--- Top Rated Movies You Haven't Seen ---")
+
     if results:
         for row in results:
             print(f"-> {row['title']} [Rating: {row['average_rating']}, Genre: {row['genre']}]")
     else:
-        print("No recommendations yet. Book a show first!")
+        print("You've seen everything! No new recommendations.")
 
 def main():
     global user_id, username

@@ -23,7 +23,7 @@ SELECT
 FROM Shows s
 JOIN Movies m ON s.movie_id = m.movie_id
 JOIN Theaters t ON s.theater_id = t.theater_id
-WHERE s.show_time > NOW() AND s.available_seats > 0
+WHERE s.available_seats > 0
 ORDER BY s.show_time ASC;
 
 
